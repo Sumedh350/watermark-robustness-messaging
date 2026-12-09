@@ -1,0 +1,4 @@
+step,method,seconds
+embed,dwtDct,21.108282804489136
+embed,dwtDctSvd,26.942094564437866
+embed,rivaGan,97.54198288917542

@@ -1,0 +1,9 @@
+kind,source,luma8,chroma8,chroma_luma_ratio,method,n_success,mean_bit_acc
+table,Pillow q82 4:4:4,"[6, 4, 4, 6, 9, 14, 18, 22]","[6, 6, 9, 17, 36, 36, 36, 36]",1.5082956259426847,,,
+table,Pillow q92 4:2:0,"[3, 2, 2, 3, 4, 6, 8, 10]","[3, 3, 4, 8, 16, 16, 16, 16]",1.5050675675675675,,,
+table,telegram returned,"[4, 4, 4, 5, 7, 10, 15, 22]","[4, 4, 4, 5, 7, 10, 15, 22]",1.0,,,
+table,whatsapp returned,"[3, 2, 2, 3, 4, 6, 8, 10]","[3, 3, 4, 8, 16, 16, 16, 16]",1.5050675675675675,,,
+reencode,"Telegram qtables, 4:4:4",,,,dwtDct,20.0,0.996875
+reencode,"Pillow q82, 4:4:4 (reference)",,,,dwtDct,7.0,0.6875
+reencode,"Telegram qtables, 4:2:0 (control)",,,,dwtDct,1.0,0.5609375
+reencode,"WhatsApp qtables, 4:2:0",,,,dwtDct,0.0,0.521875

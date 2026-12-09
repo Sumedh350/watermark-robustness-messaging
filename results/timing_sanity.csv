@@ -1,0 +1,4 @@
+step,method,seconds
+decode,dwtDct,3.2605979442596436
+decode,dwtDctSvd,6.7148425579071045
+decode,rivaGan,90.49329400062561
