@@ -1,0 +1,404 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{xspace}
+
+% ---------- helper macros ----------
+% Red bracketed text marks anything still to be filled in or verified.
+\newcommand{\tbd}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcommand{\pend}{\textcolor{red}{--}}
+\newcommand{\dct}{\texttt{dwtDct}\xspace}
+\newcommand{\svd}{\texttt{dwtDctSvd}\xspace}
+\newcommand{\riva}{\texttt{rivaGan}\xspace}
+% Figure box: shows the figure if the file exists, otherwise a red placeholder.
+\newcommand{\figbox}[3]{\IfFileExists{#1}{\includegraphics[width=#3]{#1}}{\fbox{\parbox[c][5em][c]{0.85\linewidth}{\centering\tbd{Insert figure: #2}\\{\footnotesize\texttt{\detokenize{#1}}}}}}}
+
+\begin{document}
+
+\title{Do Invisible Image Watermarks Survive Real Messaging Pipelines?\\
+Simulated versus Measured Recompression}
+
+\author{\IEEEauthorblockN{Sumedh K}
+\IEEEauthorblockA{\small Dept. of ECE\\
+RV College of Engineering\\
+Bengaluru, India}
+\and
+\IEEEauthorblockN{Yatin S}
+\IEEEauthorblockA{\small Dept. of ECE\\
+RV College of Engineering\\
+Bengaluru, India}
+\and
+\IEEEauthorblockN{Harshil K}
+\IEEEauthorblockA{\small Dept. of ECE\\
+RV College of Engineering\\
+Bengaluru, India}
+\and
+\IEEEauthorblockN{Dr. Kiran V}
+\IEEEauthorblockA{\small Associate Professor, ECE\\
+RV College of Engineering\\
+Bengaluru, India}}
+
+\maketitle
+
+\begin{abstract}
+Invisible watermarks are a leading candidate for tracing the origin of AI-generated and edited images, yet robustness studies mostly rely on synthetic attacks rather than on the pipelines images actually travel through. We evaluate three open-source invisible watermarking methods (\dct, \svd, and the learned \riva) on 150 images at matched invisibility (about 40~dB PSNR). We test them against 21 simulated attack settings and against real round trips through WhatsApp and Telegram. Classical \dct fails under almost every compression attack and depends strongly on the bit values of the payload. \svd survives noise, blur, down-scaling and JPEG down to about quality 60 with 4:2:0 chroma subsampling, but fails under cropping and heavier compression; using 4:4:4 subsampling moves its JPEG failure point by roughly 15 quality levels. Nominal quality settings are not comparable across JPEG, WebP and AVIF, so we also compare codecs by bits per pixel. On the real platforms, images came back as JPEG at an estimated quality of 92 (4:2:0, WhatsApp) and 82 (4:4:4, Telegram); \svd decoded 19 of 20 images and \riva decoded 20 of 20 on both platforms, while \dct decoded none of the WhatsApp images and 12 of 20 Telegram images. A JPEG simulation matched to each platform's estimated quality and chroma subsampling reproduces all of these outcomes except \dct on Telegram. There, the platform's encoder quantizes chroma as finely as luma: a standard quality-factor simulation underestimates survival (7 of 20) and one using Telegram's exact tables overestimates it (20 of 20). In simulation \riva is the most robust method: it survives cropping followed by resizing (98.7\% success at 90\% crop) where both classical methods fail, and still decodes 43.3\% of images at JPEG quality 30.
+\end{abstract}
+
+\begin{IEEEkeywords}
+digital watermarking, multimedia communication, image compression, robustness, content provenance
+\end{IEEEkeywords}
+
+\section{Introduction}
+As generated and edited images spread through messaging apps and social platforms, there is growing interest in embedding imperceptible watermarks that let the origin of an image be verified later. Provenance standards such as C2PA \cite{c2pa} attach signed metadata, but metadata can be lost when a platform re-encodes an image, which motivates watermarks that live in the pixels themselves.
+
+A watermark is useful only if it survives the processing that images normally undergo. Most robustness evaluations apply controlled transformations (JPEG at a given quality, resizing, noise) \cite{waves}. Real platforms combine resizing, re-encoding with their own codec settings, and metadata removal in ways that are rarely documented. It is therefore unclear how well results from simulated attacks predict what happens on a real platform.
+
+This paper compares simulated and measured recompression for three open-source invisible watermarking methods. We ask three research questions:
+\begin{itemize}
+\item \textbf{RQ1.} How robust are classical (\dct, \svd) and learned (\riva) watermarks to standard compression and geometric processing?
+\item \textbf{RQ2.} Do simulated attacks predict what happens after real WhatsApp and Telegram round trips?
+\item \textbf{RQ3.} How does robustness trade off against invisibility?
+\end{itemize}
+Our contributions are as follows.
+\begin{enumerate}
+\item A like-for-like evaluation of three watermarking methods at about 40~dB PSNR against 21 simulated attack settings, with success measured against a chance-calibrated threshold (Section~\ref{sec:metrics}).
+\item Evidence that chroma subsampling is a decisive hidden variable: for \svd, 4:4:4 shifts the JPEG failure point by about 15 quality levels, and platforms differ in the subsampling they use.
+\item A demonstration that the payload matters: \dct decodes an all-ones payload almost perfectly (0.993) but an all-zeros payload poorly (0.696), and its errors depend on bit value rather than on position.
+\item A comparison of codecs at equal bits per pixel, showing that equal ``quality'' settings in JPEG, WebP and AVIF correspond to very different bitrates and robustness.
+\item Measurements from real WhatsApp and Telegram round trips, with the JPEG parameters (subsampling and quantization tables) the platforms actually used, set against matched simulations.
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Classical watermarking.} Transform-domain watermarking embeds a signal in frequency or other transform coefficients; spread-spectrum embedding is the classic example \cite{cox}. The methods we study quantize DCT coefficients or singular values of blocks of a wavelet sub-band, as implemented in the open-source \texttt{invisible-watermark} library \cite{iw}.
+
+\textbf{Learned watermarking.} Encoder--decoder networks trained with a differentiable noise layer, such as HiDDeN \cite{hidden}, StegaStamp \cite{stegastamp} and RivaGAN \cite{rivagan}, learn to hide bits so that they survive distortions seen during training. Recent work embeds watermarks directly in the generative process, for example Stable Signature \cite{stablesig} and Tree-Ring watermarks \cite{treering}, and in video \cite{videoseal}.
+
+\textbf{Robustness benchmarks.} WAVES \cite{waves} benchmarks image watermark robustness against a broad set of attacks. These evaluations apply synthetic transformations. We complement them with measurements from real messaging apps and use matched simulated parameters to test how well the simulation predicts the real result.
+
+\textbf{Provenance.} C2PA \cite{c2pa} defines signed provenance metadata. Because re-encoding can drop metadata, pixel-domain watermarks are a complementary mechanism, which is why their survival through common sharing paths matters.
+
+\section{Methodology}
+\subsection{Dataset}
+We use 150 photographs from Lorem Picsum \cite{picsum} (Unsplash-licensed). Each is resized to $512\times512$ and stored as lossless PNG. The source images are JPEGs, so each has been through one lossy compression before watermarking; this precedes embedding and so does not compress the watermark.
+
+\subsection{Watermarking methods}
+We use \texttt{invisible-watermark} v0.2.0 \cite{iw} with default parameters and three methods: \dct, \svd (classical), and \riva (learned). From our reading of the source, both classical methods embed only in the U (chroma) channel of the YUV representation: \dct quantizes the largest-magnitude AC coefficient of each $4\times4$ DCT block of the DWT low-frequency band, and \svd quantizes the largest singular value of the same blocks. We embed a fixed 32-bit payload, drawn once from a seeded random generator (seed 42), with 16 zero bits and 16 one bits, in all images. Watermarked images are saved as PNG to avoid unintended compression. A further payload study is described in Section~\ref{sec:payload}.
+
+\subsection{Metrics}
+\label{sec:metrics}
+\textbf{Invisibility.} We report PSNR and SSIM \cite{ssim} between original and watermarked images.
+
+\textbf{Decoding.} Bit accuracy is the fraction of the 32 payload bits recovered. Chance level is 0.5. We define a decode as a \emph{success} when at least 29 of 32 bits are correct (bit accuracy $\geq 0.906$). For a random decoder the probability of reaching this is $\sum_{k=29}^{32}\binom{32}{k}/2^{32}=5489/2^{32}\approx1.3\times10^{-6}$. We report mean bit accuracy and success rate together, because the mean alone hides bimodal behaviour. Success rates are accompanied by Wilson 95\% intervals \cite{wilson}, and mean bit accuracy by bootstrap 95\% intervals (1000 resamples over images, seed 42) in the accompanying result tables.
+
+\subsection{Simulated attacks}
+Attacks are applied in memory to the watermarked PNGs and the result is decoded. Table~\ref{tab:attackdef} lists the 21 settings plus a no-attack control. JPEG and WebP use Pillow with default settings (JPEG chroma subsampling 4:2:0); AVIF uses Pillow's built-in encoder (libaom 3.14.1, speed 6, 4:2:0). Resizing uses area interpolation down and linear interpolation back up; cropping is followed by linear resizing back to $512\times512$. A finer JPEG sweep (11 qualities, 4:2:0 and 4:4:4) is run on the two classical methods. We report mean compressed size in bits per pixel (bpp) for each codec setting.
+
+\begin{table}[t]
+\caption{Simulated attack settings.}
+\label{tab:attackdef}
+\centering\footnotesize
+\begin{tabular}{ll}
+\toprule
+Attack & Settings \\
+\midrule
+JPEG, WebP, AVIF & quality 90, 70, 50, 30 \\
+Resize (down, then up) & 75\%, 50\%, 25\% \\
+Center crop, then resize & 90\%, 70\% \\
+Gaussian noise & $\sigma=2,\;5$ (0--255 scale) \\
+Gaussian blur & $\sigma=1.0,\;2.0$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Real platform round trip}
+From the images that all three methods decoded with bit accuracy $\geq0.9$ without attack (90 images), we selected 20 at random (seed 42). Each was sent to ourselves as a compressed photo (not as a file) through WhatsApp Web (version 2.3000.1058113756) and Telegram Desktop (version 7.4.7, x64), then saved and decoded with the same payload. Methods were sent in separate batches. For each returned JPEG we record the size, chroma subsampling and an estimate of the IJG-equivalent quality from the luminance quantization table. If a returned image is not $512\times512$ it is resized before decoding; none were. The WhatsApp test used standard (non-HD) quality. Platform behaviour was measured on 9 December 2026 and may change.
+
+\subsection{Implementation}
+Experiments ran on Windows~11 with Python 3.11.9, \texttt{invisible-watermark} 0.2.0, NumPy 2.4.6, OpenCV 5.1.0.95, scikit-image 0.26.0, Pillow 13.0.0, pandas 2.3.3, onnxruntime 1.32.0 and PyTorch 2.15.0 (CPU only).
+
+\section{Results}
+\subsection{Invisibility and clean decoding}
+Table~\ref{tab:embed} shows that all three methods embed at about 40~dB PSNR (40.1--40.7~dB) and SSIM of 0.969--0.986, so robustness differences below are not explained by large differences in distortion. Without an attack, \svd and \riva recover the payload in 99.3\% and 98.7\% of images. \dct does so in only 60.0\% (mean bit accuracy 0.845); its per-image accuracy is bimodal (0.5 to 1.0, median 0.97). Figure~\ref{fig:qual} shows example images.
+
+\begin{table}[t]
+\caption{Invisibility and clean decoding (150 images, no attack).}
+\label{tab:embed}
+\centering\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Method & PSNR (dB) & SSIM & Bit acc. & Success (\%) \\
+\midrule
+\dct  & 40.06 & 0.969 & 0.845 & 60.0 \\
+\svd  & 40.65 & 0.986 & 0.999 & 99.3 \\
+\riva & 40.56 & 0.971 & 0.997 & 98.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Simulated attacks (RQ1)}
+Table~\ref{tab:attacks} gives the full grid. \dct sits at chance (about 0.5) under nearly every compression attack. Its higher values under noise (64--67\% success) are comparable to its clean baseline (60\%), and resizing to 75\% or 50\% retains 37--39\% success. \svd is robust to noise ($\geq$99.3\% success), blur at $\sigma=1$ (98.7\%), down-scaling to 25\% (98.0\%) and JPEG at quality 90 or 70 (98.0\%). It degrades under JPEG quality 50 (32.0\%), WebP quality 70 (14.0\%) and AVIF quality 30 (1.3\%), and both classical methods fail completely under center cropping followed by resizing (0\% success), consistent with the block grid being shifted. \riva is the most robust of the three. It matches \svd under noise, resizing and JPEG down to quality 70 (success 97--100\% for both) and is slightly better under blur (98.7\% versus 92.0\% at $\sigma=2$). It degrades far more gracefully under heavy compression: at JPEG quality 30 it still decodes 43.3\% of images (\svd: 0\%), at WebP quality 50 64.0\% (\svd: 2.7\%), and at AVIF quality 50 87.3\% (\svd: 46.7\%). Its clearest advantage is cropping followed by resizing, where it keeps 98.7\% success at 90\% and 80.0\% at 70\% while both classical methods fail completely; this is a crop-and-rescale test with a known output size, not blind localization of a cropped region. AVIF quality 30 is hard for every method (\riva 9.3\%, \svd 1.3\%). Because \riva fails to decode about 1.3\% of images even without an attack, its success rate is capped near 98.7\%.
+
+Equal quality numbers do not mean equal compression. At nominal quality 70, \svd keeps 98.0\% of images under JPEG, 74.7\% under AVIF and 14.0\% under WebP, but these settings use 1.06, 1.01 and 0.77~bpp respectively (Table~\ref{tab:bpp}). At similar low bitrates, \svd retains 46.7\% under AVIF (0.488~bpp), 32.0\% under JPEG (0.775~bpp) and 14.0\% under WebP (0.767~bpp). Success therefore does not simply follow bitrate; it depends on how each codec treats chroma.
+
+\begin{table*}[t]
+\caption{Simulated attacks: mean bit accuracy and success rate ($\geq29/32$ bits) over 150 images.}
+\label{tab:attacks}
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{Mean bit accuracy} & \multicolumn{3}{c}{Success rate (\%)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Attack & \dct & \svd & \riva & \dct & \svd & \riva \\
+\midrule
+None        & 0.845 & 0.999 & 0.997 & 60.0 & 99.3  & 98.7 \\
+JPEG 90     & 0.540 & 0.989 & 0.994 & 0.0  & 98.0  & 98.7 \\
+JPEG 70     & 0.516 & 0.994 & 0.986 & 0.0  & 98.0  & 97.3 \\
+JPEG 50     & 0.505 & 0.766 & 0.944 & 0.0  & 32.0  & 82.0 \\
+JPEG 30     & 0.506 & 0.577 & 0.830 & 0.0  & 0.0   & 43.3 \\
+WebP 90     & 0.665 & 0.988 & 0.994 & 14.7 & 96.7  & 98.7 \\
+WebP 70     & 0.502 & 0.838 & 0.954 & 0.0  & 14.0  & 86.7 \\
+WebP 50     & 0.496 & 0.807 & 0.903 & 0.0  & 2.7   & 64.0 \\
+WebP 30     & 0.502 & 0.742 & 0.822 & 0.0  & 0.0   & 32.7 \\
+AVIF 90     & 0.607 & 0.896 & 0.995 & 6.7  & 76.7  & 98.7 \\
+AVIF 70     & 0.542 & 0.888 & 0.993 & 0.7  & 74.7  & 98.0 \\
+AVIF 50     & 0.508 & 0.828 & 0.958 & 0.0  & 46.7  & 87.3 \\
+AVIF 30     & 0.502 & 0.677 & 0.736 & 0.0  & 1.3   & 9.3 \\
+Resize 75\% & 0.732 & 0.999 & 0.996 & 38.7 & 99.3  & 98.7 \\
+Resize 50\% & 0.728 & 0.998 & 0.996 & 37.3 & 99.3  & 98.7 \\
+Resize 25\% & 0.516 & 0.993 & 0.991 & 0.0  & 98.0  & 98.0 \\
+Crop 90\%   & 0.552 & 0.642 & 0.995 & 0.0  & 0.0   & 98.7 \\
+Crop 70\%   & 0.546 & 0.580 & 0.939 & 0.0  & 0.0   & 80.0 \\
+Noise $\sigma{=}2$ & 0.868 & 0.999 & 0.997 & 67.3 & 99.3  & 98.7 \\
+Noise $\sigma{=}5$ & 0.866 & 1.000 & 0.997 & 64.0 & 100.0 & 99.3 \\
+Blur $\sigma{=}1$  & 0.635 & 0.997 & 0.996 & 15.3 & 98.7  & 98.7 \\
+Blur $\sigma{=}2$  & 0.514 & 0.978 & 0.992 & 0.0  & 92.0  & 98.7 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{JPEG failure point and chroma subsampling}
+Table~\ref{tab:jpeg} reports a finer JPEG sweep. For \svd with 4:2:0, success stays at 93--98\% down to quality 60, then drops to 46.7\% at quality 55 and 0\% at quality 40. With 4:4:4, success stays above 94\% down to quality 55 and falls below 50\% only at quality 40, a shift of about 15 quality levels. Both classical methods embed in the chroma channel, so 4:2:0 subsampling, which discards chroma detail, is strongly damaging. For \dct, 4:2:0 gives near-zero success even at quality 95 (6\%), while 4:4:4 gives 70.7\% at quality 95 and 90, higher than its 60\% clean success; we report this as observed and do not offer an explanation. On the 50-image subset, \riva shows the same chroma dependence in milder form: success at quality 30 is 46\% with 4:2:0 and 92\% with 4:4:4, and at quality 40 it is 74\% versus 98\%. Figure~\ref{fig:jpeg} plots these curves.
+
+\begin{table*}[t]
+\caption{Fine JPEG sweep: success rate (\%) by JPEG quality and chroma subsampling. The classical methods use all 150 images. $^{*}$\riva uses a random 50-image subset (seed 42) and fewer quality levels; dashes mean not run.}
+\label{tab:jpeg}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccccccccccc}
+\toprule
+Method & Subsampling & 95 & 90 & 80 & 70 & 65 & 60 & 55 & 50 & 45 & 40 & 30 \\
+\midrule
+\dct & 4:2:0 & 6.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+\dct & 4:4:4 & 70.7 & 70.7 & 31.3 & 22.7 & 13.3 & 14.0 & 14.0 & 14.7 & 9.3 & 2.0 & 2.0 \\
+\svd & 4:2:0 & 98.0 & 98.0 & 95.3 & 98.0 & 95.3 & 92.7 & 46.7 & 32.0 & 16.7 & 0.0 & 0.0 \\
+\svd & 4:4:4 & 98.0 & 97.3 & 98.0 & 98.0 & 96.7 & 94.7 & 97.3 & 66.7 & 65.3 & 8.7 & 8.7 \\
+\midrule
+\riva$^{*}$ & 4:2:0 & -- & 98.0 & -- & 98.0 & -- & -- & -- & 84.0 & -- & 74.0 & 46.0 \\
+\riva$^{*}$ & 4:4:4 & -- & 98.0 & -- & 100.0 & -- & -- & -- & 98.0 & -- & 98.0 & 92.0 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\figbox{figures/F3_success_vs_jpeg_quality.png}{Success rate versus JPEG quality, 4:2:0 and 4:4:4, with platform markers}{\columnwidth}
+\caption{Success rate versus JPEG quality for 4:2:0 and 4:4:4 chroma subsampling. The \riva curves use a 50-image subset. Platform markers show the quality estimated from the luminance quantization table.}
+\label{fig:jpeg}
+\end{figure}
+
+\subsection{Payload dependence of \dct}
+\label{sec:payload}
+Table~\ref{tab:payload} compares five payloads: all ones, all zeros and three random payloads. Without an attack, \dct reaches 0.993 for all ones but only 0.696 for all zeros, and 0.825--0.860 for random payloads. Errors fall almost entirely on payload bits equal to 0 (30.2\% error versus 0.7\% on bits equal to 1 for the fixed payload), so the failure depends on bit value rather than bit position. After JPEG quality 70, the decoder is biased towards reading zeros: all ones falls to 0.326 while all zeros stays at 0.714. That 0.714 is a decoding bias, not robustness, since a decoder that mostly outputs zeros is trivially correct on an all-zeros payload. \svd shows no payload dependence (0.990--1.000 for every payload and condition). The fixed payload used in the other experiments (clean accuracy 0.845) is typical of the random payloads (0.825--0.860).
+
+\begin{table}[t]
+\caption{Mean bit accuracy by payload (150 images).}
+\label{tab:payload}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccccc}
+\toprule
+Method & Attack & Ones & Zeros & Rand1 & Rand2 & Rand3 \\
+\midrule
+\dct & None    & 0.993 & 0.696 & 0.825 & 0.860 & 0.825 \\
+\dct & JPEG 70 & 0.326 & 0.714 & 0.542 & 0.485 & 0.541 \\
+\svd & None    & 0.999 & 1.000 & 0.999 & 0.999 & 1.000 \\
+\svd & JPEG 70 & 0.990 & 0.995 & 0.994 & 0.996 & 0.996 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Codec comparison at equal bitrate}
+Table~\ref{tab:bpp} gives mean bits per pixel for each codec setting over the 150 original images. At quality 50, JPEG (4:2:0) uses 0.775~bpp, WebP 0.599 and AVIF 0.488. Figure~\ref{fig:bpp} plots success against bitrate rather than nominal quality.
+
+\begin{table}[t]
+\caption{Mean bits per pixel by codec and quality (150 originals).}
+\label{tab:bpp}
+\centering\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Quality & JPEG 4:2:0 & JPEG 4:4:4 & WebP & AVIF \\
+\midrule
+95 & 2.865 & 3.185 & -- & -- \\
+90 & 1.999 & 2.283 & 1.677 & 2.017 \\
+80 & 1.341 & 1.576 & -- & -- \\
+70 & 1.058 & 1.301 & 0.767 & 1.014 \\
+65 & 0.963 & 1.197 & -- & -- \\
+60 & 0.886 & 1.116 & -- & -- \\
+55 & 0.824 & 1.033 & -- & -- \\
+50 & 0.775 & 0.942 & 0.599 & 0.488 \\
+45 & 0.728 & 0.868 & -- & -- \\
+40 & 0.675 & 0.810 & -- & -- \\
+30 & 0.571 & 0.705 & 0.428 & 0.207 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\figbox{figures/F4_success_vs_bpp.png}{Success rate versus bits per pixel for JPEG, WebP and AVIF}{\columnwidth}
+\caption{Success rate versus bits per pixel for JPEG, WebP and AVIF (150 images; the \riva JPEG points from the 50-image subset are dotted).}
+\label{fig:bpp}
+\end{figure}
+
+\subsection{Invisibility versus robustness (RQ3)}
+We scaled the embedding strength of the two classical methods by 0.5 and 2 (Table~\ref{tab:strength}). For \svd, doubling the strength raises mean bit accuracy under JPEG quality 50 from 0.766 to 0.997 at a cost of about 5~dB PSNR (40.65 to 35.71~dB); halving it breaks clean decoding (0.702). For \dct, the relationship is non-monotonic: weaker embedding decodes better even without an attack (0.920 at half strength versus 0.670 at double), and no strength survives JPEG quality 50. \riva has no strength setting, so it appears as a single point in Fig.~\ref{fig:tradeoff}.
+
+\begin{table}[t]
+\caption{Strength sweep (150 images). Strength multiplies the default scales. Columns show mean bit accuracy.}
+\label{tab:strength}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccccc}
+\toprule
+Method & Str. & PSNR & SSIM & None & JPEG 50 & Resize 50 \\
+\midrule
+\dct & 0.5 & 43.96 & 0.988 & 0.920 & 0.504 & 0.743 \\
+\dct & 1.0 & 40.06 & 0.969 & 0.845 & 0.505 & 0.728 \\
+\dct & 2.0 & 36.59 & 0.942 & 0.670 & 0.540 & 0.676 \\
+\svd & 0.5 & 42.30 & 0.991 & 0.702 & 0.592 & 0.655 \\
+\svd & 1.0 & 40.65 & 0.986 & 0.999 & 0.766 & 0.998 \\
+\svd & 2.0 & 35.71 & 0.969 & 0.998 & 0.997 & 0.998 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\figbox{figures/F5_invisibility_vs_robustness.png}{PSNR versus success rate under JPEG 50 and resize 50 for the strength sweep}{\columnwidth}
+\caption{Invisibility (PSNR) versus success rate under JPEG quality 50 (left) and 50\% resizing (right) for the strength sweep; \riva is a single point.}
+\label{fig:tradeoff}
+\end{figure}
+
+\subsection{Real platforms versus simulation (RQ2)}
+Table~\ref{tab:platform} and Fig.~\ref{fig:simreal} give the round-trip results. Every returned file was a JPEG of $512\times512$ pixels, so no image was resized. WhatsApp returned JPEG with 4:2:0 subsampling at an estimated quality of 92; Telegram returned JPEG with 4:4:4 subsampling at an estimated quality of 82. Mean file sizes were about 53--65~kB (Telegram) and 74--78~kB (WhatsApp), roughly 1.6--2.4~bpp. \svd decoded 19 of 20 images on both platforms (mean bit accuracy 0.986 and 0.988) and \riva decoded all 20 (0.998 on both). The two \svd failures had bit accuracy 0.72 and 0.75 and were small files (25.5 and 37.5~kB), although other small files decoded correctly, so file size alone does not explain them. We also simulated JPEG with each platform's estimated parameters (quality 92 with 4:2:0 for WhatsApp; quality 82 with 4:4:4 for Telegram) on exactly the same 20 images (Table~\ref{tab:platform}, right). For \svd and \riva the matched simulation reproduces the measurement: 19 of 20 and 20 of 20 on both platforms, with mean bit accuracies within 0.002 of the measured values. For \dct on WhatsApp the two agree exactly (0 of 20, mean 0.522). On Telegram the simulation is pessimistic for \dct: 7 of 20 simulated versus 12 of 20 measured (mean 0.688 versus 0.811), although the 95\% intervals overlap (18--57\% versus 39--78\%). To investigate, we compared the returned files' quantization tables with Pillow's (Table~\ref{tab:qt}). WhatsApp's files use exactly Pillow's quality-92 tables (baseline, 4:2:0), which explains the exact agreement. Telegram's files are progressive 4:4:4 JPEGs whose chroma table is identical to the luma table (mean chroma-to-luma ratio 1.0, against 1.5 for Pillow), so chroma is quantized more finely than in a standard quality-82 encode. Re-encoding the 20 images with Telegram's exact tables gives 20 of 20 successes for \dct (Table~\ref{tab:requant}), so the nominal-quality simulation underestimates and the exact-table simulation overestimates the measured 12 of 20. Controls show that the finer chroma quantization helps only together with 4:4:4 subsampling (1 of 20 with Telegram's tables at 4:2:0). We did not isolate what accounts for the remaining difference; colour conversion or decoder differences are possible but untested.
+\begin{table*}[t]
+\caption{Real platform round trips ($n=20$ images per cell) and a matched simulation: JPEG at each platform's estimated quality and chroma subsampling, applied to the same 20 images. Success means at least 29 of 32 bits correct.}
+\label{tab:platform}
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lllcccc}
+\toprule
+ & & & \multicolumn{2}{c}{Real platform} & \multicolumn{2}{c}{Matched simulation} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Platform & JPEG returned & Method & Mean acc. & Success (\%) [Wilson 95\%] & Mean acc. & Success (\%) \\
+\midrule
+\multirow{3}{*}{WhatsApp} & \multirow{3}{*}{4:2:0, Q$\approx$92} & \dct  & 0.522 & 0.0 [0.0, 16.1]     & 0.522 & 0.0 (0/20) \\
+ & & \svd  & 0.988 & 95.0 [76.4, 99.1]  & 0.988 & 95.0 (19/20) \\
+ & & \riva & 0.998 & 100.0 [83.9, 100.0] & 0.998 & 100.0 (20/20) \\
+\midrule
+\multirow{3}{*}{Telegram} & \multirow{3}{*}{4:4:4, Q$\approx$82} & \dct  & 0.811 & 60.0 [38.6, 78.1]   & 0.688 & 35.0 (7/20) \\
+ & & \svd  & 0.986 & 95.0 [76.4, 99.1]  & 0.984 & 95.0 (19/20) \\
+ & & \riva & 0.998 & 100.0 [83.9, 100.0] & 0.998 & 100.0 (20/20) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\caption{JPEG parameters of the returned files versus Pillow (first eight quantization-table entries, zigzag order).}
+\label{tab:qt}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+Source & Subs. & Prog. & Luma & Chroma & C/L \\
+\midrule
+Telegram (returned) & 4:4:4 & yes & 4 4 4 5 7 10 15 22 & 4 4 4 5 7 10 15 22 & 1.00 \\
+Pillow q82 & 4:4:4 & no & 6 4 4 6 9 14 18 22 & 6 6 9 17 36 36 36 36 & 1.51 \\
+WhatsApp (returned) & 4:2:0 & no & 3 2 2 3 4 6 8 10 & 3 3 4 8 16 16 16 16 & 1.51 \\
+Pillow q92 & 4:2:0 & no & 3 2 2 3 4 6 8 10 & 3 3 4 8 16 16 16 16 & 1.51 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\caption{\dct on the 20 selected images under different JPEG encodings (successes out of 20, mean bit accuracy).}
+\label{tab:requant}
+\centering\footnotesize
+\begin{tabular}{lcc}
+\toprule
+Encoding & Success & Mean acc. \\
+\midrule
+Real Telegram files & 12/20 & 0.811 \\
+Pillow q82, 4:4:4 & 7/20 & 0.688 \\
+Telegram tables, 4:4:4 & 20/20 & 0.997 \\
+Telegram tables, 4:2:0 (control) & 1/20 & 0.561 \\
+WhatsApp tables, 4:2:0 & 0/20 & 0.522 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\figbox{figures/F6_simulated_vs_real.png}{Simulated versus real platform success rates}{\columnwidth}
+\caption{Simulated versus real platform success rates for each method.}
+\label{fig:simreal}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\figbox{figures/F7_qualitative.png}{Original, watermarked and amplified difference image for each method}{\columnwidth}
+\caption{Original, watermarked and amplified (10$\times$) difference image for each method.}
+\label{fig:qual}
+\end{figure}
+
+\section{Discussion}
+\textbf{Simulation as a predictor.} A simulated JPEG at the platforms' estimated quality and chroma subsampling reproduces the measured outcome for \svd and \riva on the same 20 images, and for \dct on WhatsApp; for \dct on Telegram a standard-quality simulation is pessimistic (7 versus 12 of 20) and one using Telegram's exact quantization tables is optimistic (20 of 20), so a quality factor alone does not specify the platform's encoder. The estimated platform qualities (92 and 82) lie above the region where \svd starts to fail (about quality 55 with 4:2:0), so for $512\times512$ images the benign result is expected. The simulation is only useful if the right parameters are chosen: a plain ``JPEG at 50'' with default 4:2:0 subsampling would have strongly understated survival on Telegram.
+
+\textbf{Chroma subsampling.} Because the classical methods embed in chroma, the subsampling mode matters as much as the quality number. Evaluations that report only a quality factor omit a variable that can move the failure point by about 15 quality levels. Platform encoders also differ in chroma quantization: Telegram's chroma table equals its luma table, whereas WhatsApp uses the standard libjpeg-style tables, and for chroma-embedding methods this is the difference between near-total failure and success on the same images (Table~\ref{tab:requant}).
+
+\textbf{Payload and evaluation design.} The \dct bit-value asymmetry means that a single fixed payload can mislead: it changed the apparent clean accuracy from 0.696 to 0.993 and produced a deceptive 0.714 after JPEG. We recommend reporting results over several random payloads and checking all-ones and all-zeros payloads for any method with a quantization-based decoder.
+
+\textbf{Implications.} Under benign, moderate-quality recompression the better methods survive, but cropping defeats both classical methods (but not \riva), and heavy compression defeats \svd while \riva degrades more gracefully. Our results do not address adversarial removal.
+
+\section{Limitations}
+Each platform cell has only 20 images, so intervals are wide (for 19 of 20, the Wilson 95\% interval is 76--99\%). The platform images were selected from images that decoded cleanly, which biases success upward relative to the 150-image sweep. All images are $512\times512$; platforms process larger images differently (for example by downscaling), so our test may understate real damage. Platform behaviour was measured at one time with one client each and may change. The main attack grid uses a single fixed payload, and the library methods were used with default parameters rather than tuned. The quality estimate from the luminance quantization table is approximate, and we could not explain why \dct on Telegram falls between the two simulations. The images are from one source and had been JPEG-compressed once before watermarking. The fine JPEG sweep for \riva uses a 50-image subset and fewer quality levels because of its decoding cost.
+
+\section{Conclusion}
+We compared simulated and measured recompression for three invisible watermarking methods at matched invisibility. Classical \dct is fragile and payload dependent; the learned \riva is the most robust in simulation, including to cropping; \svd survives many benign operations but is sensitive to chroma subsampling, codec choice and cropping; at the JPEG settings used by WhatsApp and Telegram for $512\times512$ images, \svd and \riva both survived in nearly all images, consistent with matched JPEG simulations. Future work includes larger images (where platforms resize and compress more), more platforms and HD modes, additional payloads for the learned method, video, and the interaction between pixel-domain watermarks and metadata-based provenance.
+
+\begin{thebibliography}{00}
+\bibitem{c2pa} Coalition for Content Provenance and Authenticity, ``C2PA technical specification.'' [Online]. Available: https://c2pa.org
+\bibitem{waves} B. An \emph{et al.}, ``WAVES: Benchmarking the robustness of image watermarks,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2024.
+\bibitem{cox} I. J. Cox, J. Kilian, F. T. Leighton, and T. Shamoon, ``Secure spread spectrum watermarking for multimedia,'' \emph{IEEE Trans. Image Process.}, vol. 6, no. 12, pp. 1673--1687, Dec. 1997.
+\bibitem{iw} ``invisible-watermark,'' open-source software library, v0.2.0. [Online]. Available: https://github.com/ShieldMnt/invisible-watermark
+\bibitem{hidden} J. Zhu, R. Kaplan, J. Johnson, and L. Fei-Fei, ``HiDDeN: Hiding data with deep networks,'' in \emph{Proc. Eur. Conf. Comput. Vis. (ECCV)}, 2018.
+\bibitem{stegastamp} M. Tancik, B. Mildenhall, and R. Ng, ``StegaStamp: Invisible hyperlinks in physical photographs,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2020.
+\bibitem{rivagan} K. A. Zhang, L. Xu, A. Cuesta-Infante, and K. Veeramachaneni, ``Robust invisible video watermarking with attention,'' arXiv:1909.01285, 2019.
+\bibitem{stablesig} P. Fernandez, G. Couairon, H. J\'egou, M. Douze, and T. Furon, ``The Stable Signature: Rooting watermarks in latent diffusion models,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2023.
+\bibitem{treering} Y. Wen, J. Kirchenbauer, J. Geiping, and T. Goldstein, ``Tree-Ring watermarks: Fingerprints for diffusion images that are invisible and robust,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2023.
+\bibitem{videoseal} P. Fernandez, H. Elsahar, I. Z. Yalniz, and A. Mourachko, ``Video Seal: Open and efficient video watermarking,'' arXiv:2412.09492, 2024.
+\bibitem{ssim} Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli, ``Image quality assessment: From error visibility to structural similarity,'' \emph{IEEE Trans. Image Process.}, vol. 13, no. 4, pp. 600--612, Apr. 2004.
+\bibitem{wilson} E. B. Wilson, ``Probable inference, the law of succession, and statistical inference,'' \emph{J. Amer. Statist. Assoc.}, vol. 22, no. 158, pp. 209--212, 1927.
+\bibitem{picsum} ``Lorem Picsum.'' [Online]. Available: https://picsum.photos
+\end{thebibliography}
+
+\end{document}
