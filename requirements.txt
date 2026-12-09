@@ -1,0 +1,16 @@
+# Versions installed in the venv used for all reported results (Python 3.11.9, Windows 11).
+invisible-watermark==0.2.0
+numpy==2.4.6
+opencv-python==5.1.0.95
+pillow==13.0.0
+scikit-image==0.26.0
+scipy==1.17.1
+pandas==2.3.3        # pandas 3.1.2 had a DLL blocked by Windows Application Control
+matplotlib==3.11.2
+tqdm==4.70.1
+tabulate==0.10.0
+requests==2.34.2
+onnxruntime==1.32.0
+torch==2.15.0        # CPU build was used (GPU not needed)
+# pillow-avif-plugin==1.6.0 was installed but is deliberately NOT imported:
+# on Pillow 13 it breaks AVIF decoding; Pillow's native AVIF (libavif/libaom) is used instead.

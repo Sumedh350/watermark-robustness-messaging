@@ -1,0 +1,25 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+*credentials*
+*secret*
+*.pem
+*.key
+.claude/
+
+# logs / stdout captures
+*.log
+results/*.stdout
+results/*.out
+
+# regenerable image data (derived from Lorem Picsum / Unsplash photos; see src/download.py, seed 42)
+data/original/
+data/watermarked/
+data/strength_sweep/
+data/payload_sweep/
+platform_test/send/**/*.png
+platform_test/returned/
+figures/examples/
